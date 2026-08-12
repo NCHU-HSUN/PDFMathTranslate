@@ -213,6 +213,7 @@ pdf2zh example.pdf -li en -lo ja
 |-|-|-|-|-|
 |**Google (Default)**|`google`|無|N/A|無|
 |**Bing**|`bing`|無|N/A|無|
+|**Codex CLI**|`codex-cli`|`CODEX_CLI_PATH`, `CODEX_MODEL`, `CODEX_TIMEOUT_SECONDS`|`codex`, CLI 預設模型, `120`|使用已登入的本機 Codex CLI，不需要設定 OpenAI API Key。|
 |**DeepL**|`deepl`|`DEEPL_AUTH_KEY`|`[Your Key]`|參閱 [DeepL](https://support.deepl.com/hc/en-us/articles/360020695820-API-Key-for-DeepL-s-API)|
 |**DeepLX**|`deeplx`|`DEEPLX_ENDPOINT`|`https://api.deepl.com/translate`|參閱 [DeepLX](https://github.com/OwO-Network/DeepLX)|
 |**Ollama**|`ollama`|`OLLAMA_HOST`, `OLLAMA_MODEL`|`http://127.0.0.1:11434`, `gemma2`|參閱 [Ollama](https://github.com/ollama/ollama)|
@@ -236,6 +237,12 @@ pdf2zh example.pdf -li en -lo ja
 對於不在上述表格中，但兼容 OpenAI API 的大語言模型，可以使用與 OpenAI 相同的方式設定環境變數。
 
 使用 `-s service` 或 `-s service:model` 指定翻譯服務：
+
+例如，透過已登入的 Codex CLI 翻譯，不需設定 API Key：
+
+```bash
+pdf2zh example.pdf -s codex-cli
+```
 
 ```bash
 pdf2zh example.pdf -s openai:gpt-4o-mini

@@ -2,8 +2,8 @@ import logging
 
 log = logging.getLogger(__name__)
 
-__version__ = "1.9.11"
-__author__ = "Byaidu"
+__version__ = "2"
+__author__ = "HSUN"
 __all__ = ["translate", "translate_stream"]
 
 

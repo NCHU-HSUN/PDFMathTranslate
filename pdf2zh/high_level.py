@@ -22,7 +22,7 @@ from pdfminer.pdfexceptions import PDFValueError
 from pdfminer.pdfinterp import PDFResourceManager
 from pdfminer.pdfpage import PDFPage
 from pdfminer.pdfparser import PDFParser
-from pymupdf import Document, Font
+from pymupdf import Document, Font, Rect
 
 from pdf2zh.converter import TranslateConverter
 from pdf2zh.doclayout import OnnxModel
@@ -240,16 +240,46 @@ def translate_stream(
         # print(ops_new.encode())
         doc_zh.update_stream(obj_id, ops_new.encode())
 
-    doc_en.insert_file(doc_zh)
-    for id in range(page_count):
-        doc_en.move_page(page_count + id, id * 2 + 1)
     if not skip_subset_fonts:
         doc_zh.subset_fonts(fallback=True)
         doc_en.subset_fonts(fallback=True)
+
+    doc_dual = create_side_by_side_dual(doc_en, doc_zh)
     return (
         doc_zh.write(deflate=True, garbage=3, use_objstms=1),
-        doc_en.write(deflate=True, garbage=3, use_objstms=1),
+        doc_dual.write(deflate=True, garbage=3, use_objstms=1),
     )
+
+
+def create_side_by_side_dual(doc_en: Document, doc_zh: Document) -> Document:
+    """Create one wide comparison page for each original/translated pair."""
+    if doc_en.page_count != doc_zh.page_count:
+        raise ValueError("Original and translated PDFs must have the same page count.")
+
+    doc_dual = Document()
+    gutter = 18
+    for page_number in range(doc_en.page_count):
+        original_page = doc_en[page_number]
+        translated_page = doc_zh[page_number]
+        width = max(original_page.rect.width, translated_page.rect.width)
+        height = max(original_page.rect.height, translated_page.rect.height)
+        dual_page = doc_dual.new_page(width=width * 2 + gutter, height=height)
+        dual_page.show_pdf_page(
+            Rect(0, 0, width, height), doc_en, page_number, keep_proportion=True
+        )
+        dual_page.show_pdf_page(
+            Rect(width + gutter, 0, width * 2 + gutter, height),
+            doc_zh,
+            page_number,
+            keep_proportion=True,
+        )
+        dual_page.draw_line(
+            (width + gutter / 2, 0),
+            (width + gutter / 2, height),
+            color=(0.65, 0.65, 0.65),
+            width=0.5,
+        )
+    return doc_dual
 
 
 def convert_to_pdfa(input_path, output_path):

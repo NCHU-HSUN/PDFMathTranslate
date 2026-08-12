@@ -1,8 +1,28 @@
 import unittest
 from unittest.mock import Mock, patch, MagicMock
+from pymupdf import Document
 from pdfminer.layout import LTPage, LTChar, LTLine
 from pdfminer.pdfinterp import PDFResourceManager
 from pdf2zh.converter import PDFConverterEx, TranslateConverter
+from pdf2zh.high_level import create_side_by_side_dual
+
+
+class TestSideBySideDual(unittest.TestCase):
+    def test_pairs_original_and_translation_on_one_wide_page(self):
+        original = Document()
+        original_page = original.new_page(width=200, height=300)
+        original_page.insert_text((20, 20), "Original")
+        translated = Document()
+        translated_page = translated.new_page(width=200, height=300)
+        translated_page.insert_text((20, 20), "Translation")
+
+        dual = create_side_by_side_dual(original, translated)
+
+        self.assertEqual(dual.page_count, 1)
+        self.assertEqual(dual[0].rect.width, 418)
+        self.assertEqual(dual[0].rect.height, 300)
+        self.assertIn("Original", dual[0].get_text())
+        self.assertIn("Translation", dual[0].get_text())
 
 
 class TestPDFConverterEx(unittest.TestCase):

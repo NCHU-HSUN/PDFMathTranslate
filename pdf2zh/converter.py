@@ -1,6 +1,7 @@
 import concurrent.futures
 import logging
 import re
+import threading
 import unicodedata
 from enum import Enum
 from string import Template
@@ -13,7 +14,7 @@ from pdfminer.pdffont import PDFCIDFont, PDFUnicodeNotDefined
 from pdfminer.pdfinterp import PDFGraphicState, PDFResourceManager
 from pdfminer.utils import apply_matrix_pt, mult_matrix
 from pymupdf import Font
-from tenacity import retry, wait_fixed
+from tenacity import retry, stop_after_attempt, wait_fixed
 
 from pdf2zh.translator import (
     AnythingLLMTranslator,
@@ -22,6 +23,7 @@ from pdf2zh.translator import (
     AzureTranslator,
     BaseTranslator,
     BingTranslator,
+    CodexCLITranslator,
     DeepLTranslator,
     DeepLXTranslator,
     DeepseekTranslator,
@@ -44,6 +46,9 @@ from pdf2zh.translator import (
 )
 
 log = logging.getLogger(__name__)
+
+MAX_TRANSLATION_RETRY_ATTEMPTS = 3
+MAX_TRANSLATION_ERROR_LOGS_PER_PAGE = 3
 
 
 class PDFConverterEx(PDFConverter):
@@ -160,7 +165,7 @@ class TranslateConverter(PDFConverterEx):
         service_model = param[1] if len(param) > 1 else None
         if not envs:
             envs = {}
-        for translator in [GoogleTranslator, BingTranslator, DeepLTranslator, DeepLXTranslator, OllamaTranslator, XinferenceTranslator, AzureOpenAITranslator,
+        for translator in [GoogleTranslator, BingTranslator, CodexCLITranslator, DeepLTranslator, DeepLXTranslator, OllamaTranslator, XinferenceTranslator, AzureOpenAITranslator,
                            OpenAITranslator, ZhipuTranslator, ModelScopeTranslator, SiliconTranslator, GeminiTranslator, AzureTranslator, TencentTranslator, DifyTranslator, AnythingLLMTranslator, ArgosTranslator, GrokTranslator, GroqTranslator, DeepseekTranslator, MiniMaxTranslator, OpenAIlikedTranslator, QwenMtTranslator, X302AITranslator]:
             if service_name == translator.name:
                 self.translator = translator(lang_in, lang_out, service_model, envs=envs, prompt=prompt, ignore_cache=ignore_cache)
@@ -345,18 +350,36 @@ class TranslateConverter(PDFConverterEx):
         # B. 段落翻译
         log.debug("\n==========[SSTACK]==========\n")
 
-        @retry(wait=wait_fixed(1))
+        translation_error_count = 0
+        translation_error_lock = threading.Lock()
+
+        @retry(
+            wait=wait_fixed(1),
+            stop=stop_after_attempt(MAX_TRANSLATION_RETRY_ATTEMPTS),
+            reraise=True,
+        )
         def worker(s: str):  # 多线程翻译
+            nonlocal translation_error_count
             if not s.strip() or re.match(r"^\{v\d+\}$", s):  # 空白和公式不翻译
                 return s
             try:
                 new = self.translator.translate(s)
                 return new
             except BaseException as e:
-                if log.isEnabledFor(logging.DEBUG):
-                    log.exception(e)
-                else:
-                    log.exception(e, exc_info=False)
+                with translation_error_lock:
+                    translation_error_count += 1
+                    error_number = translation_error_count
+                if error_number <= MAX_TRANSLATION_ERROR_LOGS_PER_PAGE:
+                    if log.isEnabledFor(logging.DEBUG):
+                        log.exception(e)
+                    else:
+                        log.exception(e, exc_info=False)
+                elif error_number == MAX_TRANSLATION_ERROR_LOGS_PER_PAGE + 1:
+                    log.error(
+                        "Further translation errors for this page are suppressed "
+                        "after %s failures.",
+                        MAX_TRANSLATION_ERROR_LOGS_PER_PAGE,
+                    )
                 raise e
         with concurrent.futures.ThreadPoolExecutor(
             max_workers=self.thread

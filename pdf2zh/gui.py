@@ -25,6 +25,7 @@ from pdf2zh.translator import (
     AzureTranslator,
     BaseTranslator,
     BingTranslator,
+    CodexCLITranslator,
     DeepLTranslator,
     DeepLXTranslator,
     DifyTranslator,
@@ -74,6 +75,7 @@ BABELDOC_MODEL = _LazyModel()
 service_map: dict[str, BaseTranslator] = {
     "Google": GoogleTranslator,
     "Bing": BingTranslator,
+    "Codex CLI": CodexCLITranslator,
     "DeepL": DeepLTranslator,
     "DeepLX": DeepLXTranslator,
     "Ollama": OllamaTranslator,
@@ -319,6 +321,21 @@ def translate_file(
                 translator, k, None
             )
             _envs[k] = real_keys
+
+    # Persist UI preferences and the selected translator's settings for the
+    # next GUI session. Files and links are intentionally not saved.
+    ConfigManager.set("PDF2ZH_SERVICE", service)
+    ConfigManager.set("PDF2ZH_LANG_FROM", lang_from)
+    ConfigManager.set("PDF2ZH_LANG_TO", lang_to)
+    ConfigManager.set("PDF2ZH_PAGE_RANGE", page_range)
+    ConfigManager.set("PDF2ZH_PAGE_INPUT", page_input)
+    ConfigManager.set("PDF2ZH_THREADS", threads)
+    ConfigManager.set("PDF2ZH_SKIP_SUBSET_FONTS", skip_subset_fonts)
+    ConfigManager.set("PDF2ZH_IGNORE_CACHE", ignore_cache)
+    ConfigManager.set("PDF2ZH_VFONT", vfont)
+    ConfigManager.set("PDF2ZH_PROMPT", prompt)
+    ConfigManager.set("PDF2ZH_MODE", mode_choice)
+    ConfigManager.set_translator_by_name(translator.name, _envs)
 
     print(f"Files before translation: {os.listdir(output)}")
 
@@ -598,16 +615,37 @@ with gr.Blocks(
                 interactive=True,
             )
             gr.Markdown("## Option")
+            saved_service = ConfigManager.get("PDF2ZH_SERVICE", enabled_services[0])
+            if saved_service not in enabled_services:
+                saved_service = enabled_services[0]
+            saved_translator = service_map[saved_service]
             service = gr.Dropdown(
                 label="Service",
                 choices=enabled_services,
-                value=enabled_services[0],
+                value=saved_service,
             )
             envs = []
-            for i in range(3):
+            for i in range(6):
+                if i < len(saved_translator.envs):
+                    env_name, default_value = list(saved_translator.envs.items())[i]
+                    env_value = ConfigManager.get_env_by_translatername(
+                        saved_translator, env_name, default_value
+                    )
+                    env_label = env_name
+                    env_visible = True
+                    if hidden_gradio_details and "MODEL" not in env_name.upper() and env_value:
+                        env_visible = False
+                    if hidden_gradio_details and "API_KEY" in env_name.upper():
+                        env_value = "***"
+                else:
+                    env_value = ""
+                    env_label = None
+                    env_visible = False
                 envs.append(
                     gr.Textbox(
-                        visible=False,
+                        label=env_label,
+                        value=env_value,
+                        visible=env_visible,
                         interactive=True,
                     )
                 )
@@ -625,25 +663,32 @@ with gr.Blocks(
             page_range = gr.Radio(
                 choices=page_map.keys(),
                 label="Pages",
-                value=list(page_map.keys())[0],
+                value=ConfigManager.get("PDF2ZH_PAGE_RANGE", list(page_map.keys())[0]),
             )
 
             page_input = gr.Textbox(
                 label="Page range",
-                visible=False,
+                value=ConfigManager.get("PDF2ZH_PAGE_INPUT", ""),
+                visible=ConfigManager.get("PDF2ZH_PAGE_RANGE", "") == "Others",
                 interactive=True,
             )
 
             with gr.Accordion("Open for More Experimental Options!", open=False):
                 gr.Markdown("#### Experimental")
                 threads = gr.Textbox(
-                    label="number of threads", interactive=True, value="4"
+                    label="number of threads",
+                    interactive=True,
+                    value=ConfigManager.get("PDF2ZH_THREADS", "4"),
                 )
                 skip_subset_fonts = gr.Checkbox(
-                    label="Skip font subsetting", interactive=True, value=False
+                    label="Skip font subsetting",
+                    interactive=True,
+                    value=ConfigManager.get("PDF2ZH_SKIP_SUBSET_FONTS", False),
                 )
                 ignore_cache = gr.Checkbox(
-                    label="Ignore cache", interactive=True, value=False
+                    label="Ignore cache",
+                    interactive=True,
+                    value=ConfigManager.get("PDF2ZH_IGNORE_CACHE", False),
                 )
                 vfont = gr.Textbox(
                     label="Custom formula font regex (vfont)",
@@ -651,20 +696,24 @@ with gr.Blocks(
                     value=ConfigManager.get("PDF2ZH_VFONT", ""),
                 )
                 prompt = gr.Textbox(
-                    label="Custom Prompt for llm", interactive=True, visible=False
+                    label="Custom Prompt for llm",
+                    interactive=True,
+                    value=ConfigManager.get("PDF2ZH_PROMPT", ""),
+                    visible=saved_translator.CustomPrompt,
                 )
                 mode_choice = gr.Dropdown(
                     label="Translation Mode",
                     choices=["fast", "precise"],
-                    value="fast",
+                    value=ConfigManager.get("PDF2ZH_MODE", "fast"),
                     interactive=True,
                 )
                 envs.append(prompt)
 
             def on_select_service(service, evt: gr.EventData):
+                ConfigManager.set("PDF2ZH_SERVICE", service)
                 translator = service_map[service]
                 _envs = []
-                for i in range(4):
+                for i in range(len(envs)):
                     _envs.append(gr.update(visible=False, value=""))
                 for i, env in enumerate(translator.envs.items()):
                     label = env[0]
@@ -697,6 +746,7 @@ with gr.Blocks(
                 )
 
             def on_select_page(choice):
+                ConfigManager.set("PDF2ZH_PAGE_RANGE", choice)
                 if choice == "Others":
                     return gr.update(visible=True)
                 else:
@@ -705,6 +755,10 @@ with gr.Blocks(
             def on_vfont_change(value):
                 ConfigManager.set("PDF2ZH_VFONT", value)
                 return value
+
+            gr.Markdown(
+                f"Settings are saved automatically to `{ConfigManager.get_instance()._config_path}`."
+            )
 
             output_title = gr.Markdown("## Translated", visible=False)
             output_file_mono = gr.File(

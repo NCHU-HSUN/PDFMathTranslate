@@ -6,7 +6,12 @@ from ollama import ResponseError as OllamaResponseError
 
 from pdf2zh import cache
 from pdf2zh.config import ConfigManager
-from pdf2zh.translator import BaseTranslator, OllamaTranslator, OpenAIlikedTranslator
+from pdf2zh.translator import (
+    BaseTranslator,
+    CodexCLITranslator,
+    OllamaTranslator,
+    OpenAIlikedTranslator,
+)
 
 # Since it is necessary to test whether the functionality meets the expected requirements,
 # private functions and private methods are allowed to be called.
@@ -218,6 +223,49 @@ class TestOllamaTranslator(unittest.TestCase):
         self.assertEqual(
             excepted_not_retain_cot_content, only_removed_cot_content.strip()
         )
+
+
+class TestCodexCLITranslator(unittest.TestCase):
+    def setUp(self):
+        ConfigManager.clear()
+        self.translator = CodexCLITranslator(
+            lang_in="en",
+            lang_out="zh",
+            model="test-model",
+            envs={
+                "CODEX_CLI_PATH": "test-codex",
+                "CODEX_TIMEOUT_SECONDS": "30",
+            },
+        )
+
+    @mock.patch("pdf2zh.translator.subprocess.run")
+    def test_do_translate_calls_codex_exec(self, mock_run):
+        def write_translation(command, **kwargs):
+            output_path = command[command.index("--output-last-message") + 1]
+            with open(output_path, "w", encoding="utf-8") as output_file:
+                output_file.write("你好，世界")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        mock_run.side_effect = write_translation
+
+        self.assertEqual("你好，世界", self.translator.do_translate("Hello, world"))
+        command = mock_run.call_args.args[0]
+        self.assertEqual("test-codex", command[0])
+        self.assertIn("exec", command)
+        self.assertIn("--sandbox", command)
+        self.assertEqual("read-only", command[command.index("--sandbox") + 1])
+        self.assertEqual("test-model", command[command.index("--model") + 1])
+        self.assertEqual("-", command[-1])
+        self.assertIn(
+            "<source>\nHello, world\n</source>", mock_run.call_args.kwargs["input"]
+        )
+
+    @mock.patch("pdf2zh.translator.subprocess.run")
+    def test_do_translate_reports_cli_errors(self, mock_run):
+        mock_run.return_value = mock.Mock(returncode=1, stdout="", stderr="not logged in")
+
+        with self.assertRaisesRegex(RuntimeError, "not logged in"):
+            self.translator.do_translate("Hello")
 
 
 if __name__ == "__main__":
